@@ -11,6 +11,8 @@ use regex::Regex;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 
+use crate::parse;
+
 /// There are no migrations: the first column added to an existing table needs one.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS files (
@@ -76,12 +78,13 @@ sessions: one row per transcript (top-level session or subagent)
                      (a fork's own transcript repeats that call: exclude e.session_id = s.id when joining)
   first_ts, last_ts  time span, unix milliseconds
 
-entries: one row per prompt, reply or tool call (tool output and thinking are not indexed)
-  id           the '#id' shown elsewhere; increases through a session
+entries: one row per message or tool call (tool output and thinking are not indexed)
+  id           the '#id' shown elsewhere; for transcript order use ORDER BY ts, id
   session_id   sessions.id
   uuid, part   source record and content-block index within it
   ts           unix milliseconds
-  kind         'user' (typed by the human), 'prompt' (given to a subagent), 'assistant', 'tool_use'
+  kind         'user' (typed by the human), 'prompt' (given to a subagent), 'assistant', 'tool_use',
+               'system' (from the harness or another agent: notifications, summaries, command output)
   tool_name    for tool_use: 'Bash', 'Edit', 'mcp__...'
   file_path    for tool_use: the file it targets, if any
   tool_use_id  for tool_use: the call's id
@@ -97,6 +100,21 @@ files: ingest bookkeeping, one row per transcript file
 Local time: datetime(ts/1000, 'unixepoch', 'localtime'). Regex: text REGEXP 'pattern' (case-sensitive; use (?i)).
 ";
 
+/// Has transcripts read again if an older parser indexed them. Known entries are
+/// ignored on the way in, so this only adds, and deleted transcripts keep theirs.
+fn reread_if_outdated(conn: &mut Connection) -> rusqlite::Result<()> {
+    let version = |c: &Connection| c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
+    if version(conn)? >= parse::VERSION {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    if version(&tx)? < parse::VERSION {
+        tx.execute("UPDATE files SET offset = 0, size = -1", [])?;
+        tx.pragma_update(None, "user_version", parse::VERSION)?;
+    }
+    tx.commit()
+}
+
 /// Opens (creating if needed) the read-write index.
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -111,6 +129,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.set_transaction_behavior(TransactionBehavior::Immediate);
     conn.execute_batch(SCHEMA).context("creating schema")?;
+    reread_if_outdated(&mut conn).context("updating index")?;
     // Only now is it known to be an index, and not some other file named by mistake.
     make_private(path).with_context(|| format!("restricting access to {}", path.display()))?;
     register_regexp(&conn)?;

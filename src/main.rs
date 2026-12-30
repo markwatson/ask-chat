@@ -94,7 +94,7 @@ enum Command {
         /// Entries before and after the centred one
         #[arg(short = 'C', long, default_value_t = query::DEFAULT_CONTEXT)]
         context: usize,
-        /// Entry kinds: user, assistant, tool_use, prompt; comma-separated
+        /// Entry kinds: user, assistant, tool_use, prompt, system; comma-separated
         #[arg(short = 'k', long, value_name = "KINDS")]
         kind: Vec<String>,
         /// Entries to skip

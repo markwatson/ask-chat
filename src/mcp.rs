@@ -103,7 +103,7 @@ macro_rules! with_filters {
         #[serde(deny_unknown_fields, default)]
         struct $name {
             $($(#[$fmeta])* $field: $ty,)*
-            /// Entry kinds: user (typed by the human), assistant, tool_use, prompt (given to a subagent)
+            /// Entry kinds: user (typed by the human), assistant, tool_use, prompt (given to a subagent), system (from the harness or another agent: notifications, summaries, command output)
             kind: Option<List>,
             /// Tool names, as case-insensitive globs: Bash, mcp__*
             tool: Option<List>,
@@ -172,7 +172,7 @@ struct ShowInput {
     around: Option<Int>,
     /// Entries before and after the centred one (default 5)
     context: Option<Int>,
-    /// Entry kinds: user, assistant, tool_use, prompt
+    /// Entry kinds: user, assistant, tool_use, prompt, system
     kind: Option<List>,
     /// Entries to skip, when showing a whole session
     offset: Option<Int>,

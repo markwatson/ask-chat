@@ -60,6 +60,8 @@ ask-chat sql --schema
 | A range | `2026-01-05..2026-01-10` includes both ends. `2026-01..` and `..yesterday` are open |
 
 - Subagent transcripts are left out unless you pass `--subagents`, or pick a session with `--session`.
+- `-k`/`--kind` picks `user`, `assistant`, `tool_use`, `prompt` (given to a subagent) or `system` (from
+  the harness or another agent: notifications, summaries, command output).
 - Tool output and thinking are not indexed.
 - `index --rebuild` starts again from the files that still exist, so it forgets deleted sessions.
 

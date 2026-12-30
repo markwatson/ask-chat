@@ -10,6 +10,10 @@ use serde_json::Value;
 
 const MAX_TEXT_CHARS: usize = 8_000;
 
+/// Raise this when the parser starts keeping something it used to skip: indexes
+/// from an older version then read every transcript again.
+pub const VERSION: i64 = 1;
+
 /// User text starting with one of these was injected by the harness, not typed.
 const INJECTED: [&str; 7] = [
     "<local-command-stdout>",
@@ -67,6 +71,9 @@ struct Record {
     is_compact_summary: Option<bool>,
     tool_use_result: Option<IgnoredAny>,
     message: Option<Message>,
+    /// The text of a system record.
+    content: Option<Value>,
+    attachment: Option<Attachment>,
     ai_title: Option<String>,
     custom_title: Option<String>,
     agent_name: Option<String>,
@@ -78,6 +85,33 @@ struct Message {
     content: Value,
 }
 
+/// A message sent while Claude was working arrives as a `queued_command`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Attachment {
+    #[serde(rename = "type", default)]
+    kind: String,
+    #[serde(default)]
+    prompt: Value,
+    command_mode: Option<String>,
+    is_meta: Option<bool>,
+    #[serde(default)]
+    origin: Value,
+}
+
+impl Attachment {
+    /// Typed by the person, not sent by another agent or a background task.
+    fn typed(&self) -> bool {
+        let origin = self
+            .origin
+            .as_str()
+            .unwrap_or_else(|| str_field(&self.origin, "kind"));
+        self.is_meta != Some(true)
+            && self.command_mode.as_deref() != Some("task-notification")
+            && matches!(origin, "" | "human")
+    }
+}
+
 /// Cheap test that skips most of a transcript's bytes without parsing them.
 fn relevant(line: &[u8]) -> bool {
     static FINDERS: LazyLock<Vec<Finder<'static>>> = LazyLock::new(|| {
@@ -87,6 +121,8 @@ fn relevant(line: &[u8]) -> bool {
             r#""type":"ai-title""#,
             r#""type":"custom-title""#,
             r#""type":"agent-name""#,
+            r#""type":"system""#,
+            r#""type":"queued_command""#,
         ]
         .iter()
         .map(|s| Finder::new(s.as_bytes()))
@@ -196,6 +232,17 @@ impl Parsed {
             "custom-title" => set_last(&mut self.custom_title, rec.custom_title),
             "agent-name" => set_last(&mut self.agent_name, rec.agent_name),
             "user" | "assistant" => self.message(rec, subagent),
+            "system" if matches!(&rec.content, Some(Value::String(s)) if !s.trim().is_empty()) => {
+                self.message(rec, subagent)
+            }
+            "attachment"
+                if rec
+                    .attachment
+                    .as_ref()
+                    .is_some_and(|a| a.kind == "queued_command") =>
+            {
+                self.message(rec, subagent)
+            }
             _ => return, // the marker was inside some other record
         }
         self.records += 1;
@@ -207,8 +254,11 @@ impl Parsed {
             .as_deref()
             .and_then(|t| t.parse::<jiff::Timestamp>().ok());
         if let Some(ts) = ts.map(|t| t.as_millisecond()) {
-            self.first_ts = Some(self.first_ts.map_or(ts, |f| f.min(ts)));
-            self.last_ts = Some(self.last_ts.map_or(ts, |l| l.max(ts)));
+            // Notes like the "while you were away" recap aren't activity.
+            if rec.kind != "system" {
+                self.first_ts = Some(self.first_ts.map_or(ts, |f| f.min(ts)));
+                self.last_ts = Some(self.last_ts.map_or(ts, |l| l.max(ts)));
+            }
             self.seen_ts = ts;
         }
         let ts = self.seen_ts;
@@ -216,7 +266,19 @@ impl Parsed {
         set_first(&mut self.entrypoint, rec.entrypoint);
         set_last(&mut self.git_branch, rec.git_branch);
 
-        let content = rec.message.map(|m| m.content).unwrap_or_default();
+        // Whether a person (or, for a subagent, its parent) wrote it.
+        let mut typed = rec.is_meta != Some(true) && rec.is_compact_summary != Some(true);
+        let content = match (rec.kind.as_str(), rec.attachment) {
+            ("system", _) => {
+                typed = false;
+                rec.content.unwrap_or_default()
+            }
+            ("attachment", Some(a)) => {
+                typed &= a.typed();
+                a.prompt
+            }
+            _ => rec.message.map(|m| m.content).unwrap_or_default(),
+        };
         let Some(uuid) = rec.uuid.filter(|u| !u.is_empty()) else {
             self.malformed += 1; // nothing to tell it apart by
             return;
@@ -235,28 +297,25 @@ impl Parsed {
                 });
             };
 
-        if rec.kind == "user" {
-            if rec.is_meta == Some(true)
-                || rec.is_compact_summary == Some(true)
-                || rec.tool_use_result.is_some()
-            {
+        if rec.kind != "assistant" {
+            if rec.tool_use_result.is_some() {
                 return;
             }
             let Some(text) = user_text(&content) else {
                 return;
             };
             let trimmed = text.trim();
-            if trimmed.is_empty() || INJECTED.iter().any(|p| trimmed.starts_with(p)) {
+            if trimmed.is_empty() {
                 return;
             }
-            push(
-                0,
-                if subagent { "prompt" } else { "user" },
-                "",
-                "",
-                "",
-                &text,
-            );
+            let kind = if !typed || INJECTED.iter().any(|p| trimmed.starts_with(p)) {
+                "system"
+            } else if subagent {
+                "prompt"
+            } else {
+                "user"
+            };
+            push(0, kind, "", "", "", &text);
             return;
         }
 
@@ -335,36 +394,68 @@ mod tests {
         );
     }
 
+    fn kinds(p: &Parsed) -> Vec<&str> {
+        p.entries.iter().map(|e| e.kind).collect()
+    }
+
     #[test]
-    fn skipped_user_records() {
+    fn harness_messages_are_system() {
         for prefix in INJECTED {
-            assert!(
-                parse(&[user(json!(format!(" \n{prefix} x")))], false)
-                    .entries
-                    .is_empty(),
-                "{prefix}"
-            );
+            let p = parse(&[user(json!(format!(" \n{prefix} x")))], false);
+            assert_eq!(kinds(&p), ["system"], "{prefix}");
         }
-        assert!(
-            parse(
-                &[user(
-                    json!([{"type":"text","text":"x"},{"type":"tool_result"}])
-                )],
-                false
-            )
-            .entries
-            .is_empty()
-        );
-        for key in ["isMeta", "isCompactSummary", "toolUseResult"] {
+        for key in ["isMeta", "isCompactSummary"] {
             let mut r = user(json!("x"));
             r[key] = json!(true);
-            let p = parse(&[r], false);
-            assert!(p.entries.is_empty(), "{key}");
-            assert!(
-                p.first_ts.is_some(),
-                "skipped records still count towards the time span"
-            );
+            assert_eq!(kinds(&parse(&[r], true)), ["system"], "{key}");
         }
+        let note = |content| json!({"type":"system","uuid":"s","timestamp":"2026-01-02T03:04:05Z","content":content});
+        let p = parse(
+            &[note(json!("while you were away")), note(Value::Null)],
+            false,
+        );
+        assert_eq!(kinds(&p), ["system"]);
+        assert_eq!(p.first_ts, None, "a note is not activity");
+        assert_ne!(p.entries[0].ts, 0);
+    }
+
+    #[test]
+    fn tool_results_are_skipped() {
+        let mut r = user(json!("x"));
+        r["toolUseResult"] = json!({"stdout": "x"});
+        let blocks = user(json!([{"type":"text","text":"x"},{"type":"tool_result"}]));
+        let p = parse(&[r, blocks], false);
+        assert!(p.entries.is_empty());
+        assert!(p.first_ts.is_some(), "they still count as activity");
+    }
+
+    #[test]
+    fn messages_sent_while_claude_works() {
+        let queued = |extra: Value| {
+            let mut a =
+                json!({"type":"queued_command","commandMode":"prompt","prompt":"rename it"});
+            a.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            json!({"type":"attachment","uuid":"q","timestamp":"2026-01-02T03:04:05Z","attachment":a})
+        };
+        for (extra, want) in [
+            (json!({}), "user"),
+            (json!({"origin":{"kind":"human"},"humanTurn":true}), "user"),
+            (
+                json!({"prompt":[{"type":"text","text":"rename it"}]}),
+                "user",
+            ),
+            (json!({"origin":{"kind":"peer"},"isMeta":true}), "system"),
+            (json!({"origin":{"kind":"peer"}}), "system"),
+            (json!({"commandMode":"task-notification"}), "system"),
+        ] {
+            let p = parse(&[queued(extra.clone())], false);
+            assert_eq!(kinds(&p), [want], "{extra}");
+            assert_eq!(p.entries[0].text, "rename it");
+        }
+        let other = json!({"type":"attachment","uuid":"q","attachment":{"type":"date","date":"\"type\":\"system\""}});
+        assert!(parse(&[other], false).entries.is_empty());
     }
 
     #[test]

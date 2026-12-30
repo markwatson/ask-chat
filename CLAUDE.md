@@ -27,6 +27,10 @@ Ingest
   across the blocks of one message.
 - Lone surrogate escapes (`\ud83d`) occur in real transcripts and serde_json rejects them;
   `parse::repair` keeps those records.
+- The transcript format is internal to Claude Code and changes. Every kind of message should be
+  indexed: `user` only for what a person typed, `system` for the rest. When the parser starts keeping
+  something new, raise `parse::VERSION` so existing indexes re-read their transcripts.
+- Order a transcript by `ts, id`, not `id`: re-reading gives older messages newer ids.
 
 Queries
 - A subagent's spawn link must exclude the subagent itself: a fork's transcript repeats the call

@@ -211,6 +211,36 @@ fn ingest_is_incremental_and_never_loses_history() {
     assert_eq!((w.count(&["walrus"]), w.count(&["kittens"])), (0, 1));
 }
 
+/// An index from an older parser picks up what that one skipped, in order,
+/// without losing deleted transcripts.
+#[test]
+fn outdated_index_is_reread() {
+    let w = World::new();
+    let queued = json!({"type":"attachment","uuid":"q1","timestamp":"2026-01-02T12:01:30Z",
+        "attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"human"},"prompt":"walrus instead"}});
+    let text = fs::read_to_string(w.file(ROOT)).unwrap();
+    let (first, rest) = text.split_at(text.match_indices('\n').nth(1).unwrap().0 + 1);
+    fs::write(w.file(ROOT), format!("{first}{queued}\n{rest}")).unwrap();
+    w.ok(&["index"]);
+
+    // Make it look like the older parser's work.
+    let db = rusqlite::Connection::open(w.dir.path().join("index/i.db")).unwrap();
+    db.execute_batch("DELETE FROM entries WHERE uuid = 'q1'; PRAGMA user_version = 0;")
+        .unwrap();
+    fs::remove_file(w.file(OTHER)).unwrap();
+
+    let hit = &w.json(&["search", "walrus", "-k", "user"])["hits"][0];
+    assert_eq!(w.count(&["kittens"]), 1);
+    let entries = w.json(&["show", ROOT])["entries"].clone();
+    assert_eq!(entries[3]["id"], hit["id"], "shown where it was sent");
+    let around = w.json(&["show", &format!("#{}", hit["id"]), "-C", "1"]);
+    let ids: Vec<_> = (0..3).map(|i| &around["entries"][i]["id"]).collect();
+    assert_eq!(
+        ids,
+        [&entries[2]["id"], &entries[3]["id"], &entries[4]["id"]]
+    );
+}
+
 #[test]
 fn agent_name_never_replaces_a_title() {
     let w = World::new();

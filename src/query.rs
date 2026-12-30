@@ -16,7 +16,8 @@ pub const DEFAULT_CONTEXT: usize = 5;
 /// Options shared by `search` and `sessions`. List items may be comma-separated.
 #[derive(Clone, Debug, Default, clap::Args)]
 pub struct Filters {
-    /// Entry kinds: user, assistant, tool_use, prompt (given to a subagent); comma-separated
+    /// Entry kinds: user, assistant, tool_use, prompt (given to a subagent), system (from the
+    /// harness or another agent); comma-separated
     #[arg(short = 'k', long, value_name = "KINDS")]
     pub kind: Vec<String>,
     /// Tool names, as globs: Bash, 'mcp__*'; comma-separated, any case
@@ -212,7 +213,10 @@ fn parse_kinds(items: &[String]) -> Result<Vec<Value>> {
                     "assistant" | "model" | "ai" => "assistant",
                     "tool_use" | "tool" | "tools" | "tool-use" => "tool_use",
                     "prompt" | "prompts" => "prompt",
-                    _ => bail!("unknown kind {k:?}: use user, assistant, tool_use or prompt"),
+                    "system" => "system",
+                    _ => {
+                        bail!("unknown kind {k:?}: use user, assistant, tool_use, prompt or system")
+                    }
                 }
                 .to_string(),
             ))
@@ -629,7 +633,13 @@ pub fn show(conn: &Connection, o: &ShowOpts) -> Result<Transcript> {
     let entries = match center {
         Some(id) => {
             let n = i64::try_from(o.context)?;
-            let mut list = fetch("AND e.id < ? ORDER BY e.id DESC LIMIT ?", &[id, n])?;
+            // By time, not id: ids are out of order when a transcript was read again.
+            let ts: i64 =
+                conn.query_row("SELECT ts FROM entries WHERE id = ?", [id], |r| r.get(0))?;
+            let mut list = fetch(
+                "AND (e.ts, e.id) < (?, ?) ORDER BY e.ts DESC, e.id DESC LIMIT ?",
+                &[ts, id, n],
+            )?;
             list.reverse();
             // Included even if its kind is filtered out.
             list.extend(load_entries(
@@ -640,7 +650,10 @@ pub fn show(conn: &Connection, o: &ShowOpts) -> Result<Transcript> {
                 &session_id,
                 &root,
             )?);
-            list.extend(fetch("AND e.id > ? ORDER BY e.id LIMIT ?", &[id, n])?);
+            list.extend(fetch(
+                "AND (e.ts, e.id) > (?, ?) ORDER BY e.ts, e.id LIMIT ?",
+                &[ts, id, n],
+            )?);
             list
         }
         None => {
@@ -650,7 +663,7 @@ pub fn show(conn: &Connection, o: &ShowOpts) -> Result<Transcript> {
                 i64::try_from(o.limit)?
             };
             fetch(
-                "ORDER BY e.id LIMIT ? OFFSET ?",
+                "ORDER BY e.ts, e.id LIMIT ? OFFSET ?",
                 &[limit, i64::try_from(o.offset)?],
             )?
         }

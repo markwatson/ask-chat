@@ -1,16 +1,11 @@
 [package]
-name = "chat"
+name = "ask-chat"
 version = "0.1.0"
 edition = "2024"
 description = "Search and analyze local Claude Code transcripts"
 license-file = "LICENSE"
-repository = "https://github.com/markwatson/chat"
+repository = "https://github.com/markwatson/ask-chat"
 publish = false
-
-# macOS already has a /usr/sbin/chat
-[[bin]]
-name = "ask-chat"
-path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0.105"

@@ -1,4 +1,4 @@
-# chat
+# ask-chat
 
 `ask-chat` searches your local Claude Code transcripts, from the command line or as an MCP server
 that Claude can use itself.
@@ -27,12 +27,10 @@ the MCP server, what its tools return goes to Claude like any other tool output.
 You need [Rust](https://rustup.rs) (CI uses 1.98), a C compiler for the bundled SQLite, and `make`.
 
 ```sh
-git clone https://github.com/markwatson/chat.git
-cd chat
+git clone https://github.com/markwatson/ask-chat.git
+cd ask-chat
 make install   # builds ask-chat and puts it in ~/.cargo/bin
 ```
-
-The binary isn't called `chat` because macOS already has a `/usr/sbin/chat`.
 
 ## Use from the command line
 

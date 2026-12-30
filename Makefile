@@ -23,7 +23,7 @@ install: ## Install ask-chat to ~/.cargo/bin
 	cargo install --path . --locked
 
 uninstall: ## Remove the installed binary (keeps the index)
-	cargo uninstall chat
+	cargo uninstall ask-chat
 
 mcp: ## Register the installed binary with Claude Code as an MCP server
 	claude mcp add --scope user ask-chat -- ask-chat serve

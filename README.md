@@ -98,9 +98,6 @@ Issues and pull requests are welcome. CI runs `make lint` and `make test` on eve
 tests use synthetic transcripts in a temp directory, so they never touch your own. Please add one
 for any change in behavior, and don't paste real transcripts into issues or fixtures.
 
-Two rules to keep: never write to Claude Code's files, and never drop indexed history except on
-`index --rebuild`.
-
 ### Code layout
 
 | File | |

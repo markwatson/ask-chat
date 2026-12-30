@@ -111,13 +111,9 @@ macro_rules! with_filters {
             file: Option<String>,
             /// Only sessions whose working directory contains this
             project: Option<String>,
-            /// Only this session, by id or prefix (may be a subagent)
+            /// Only this session and its subagents, by id or prefix
             session: Option<String>,
-            /// From the start of: today, yesterday, 12h, 3d, 2w, 6m (months), 2026, 2026-01, 2026-01-31, or RFC 3339. Local time
-            since: Option<String>,
-            /// Up to and including a period; same forms. Relative forms like 3d end now, so give a date here
-            until: Option<String>,
-            /// Within a period; same forms. Not with since/until
+            /// When, in local time: a length (3d is the last 3 days; also 12h, 2w, 6m for months), a period (today, yesterday, 2026, 2026-01, 2026-01-31, RFC 3339) or a range of periods (2026-01-05..2026-01-10, 2026-01.., ..yesterday)
             date: Option<String>,
             /// Include subagent transcripts (default false)
             subagents: Option<bool>,
@@ -134,8 +130,6 @@ macro_rules! with_filters {
                     file: self.file.take(),
                     project: self.project.take(),
                     session: self.session.take(),
-                    since: self.since.take(),
-                    until: self.until.take(),
                     date: self.date.take(),
                     subagents: self.subagents.unwrap_or(false),
                     exclude_entrypoints: list(&mut self.exclude_entrypoints),

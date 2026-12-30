@@ -20,7 +20,7 @@ make mcp      # optional: let Claude search too
 ask-chat search deploy script             # all words, most relevant first
 ask-chat search '"exact phrase" migrat*'  # single quotes keep the double quotes
 ask-chat search -e '(?i)ANT-\d+' --newest
-ask-chat search -t Bash,'mcp__*' --since 3d -p my-project
+ask-chat search -t Bash,'mcp__*' -d 3d -p my-project
 ask-chat search -f src/main.rs            # tool calls on a file
 ask-chat sessions -m kafka -m timeout     # sessions mentioning both, in any message
 ask-chat show 442200                      # a transcript, by id prefix
@@ -31,8 +31,15 @@ ask-chat sql --schema
 
 `--help` on any command lists the rest. All of them take `--json`.
 
-- Subagent transcripts are left out unless you pass `--subagents` or name one with `--session`.
-- Relative dates run from then until now, so `--since 3d` is useful but `--until 3d` filters nothing.
+`-d`/`--date` takes one of:
+
+| | |
+| --- | --- |
+| A length | `3d` is the last 3 days. Also `12h`, `2w`, `6m` (months) |
+| A period | `today`, `yesterday`, `2026`, `2026-01`, `2026-01-31` |
+| A range | `2026-01-05..2026-01-10` includes both ends. `2026-01..` and `..yesterday` are open |
+
+- Subagent transcripts are left out unless you pass `--subagents`, or pick a session with `--session`.
 - Tool output and thinking are not indexed.
 - `index --rebuild` starts again from the files that still exist, so it forgets deleted sessions.
 

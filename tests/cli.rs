@@ -250,8 +250,10 @@ fn search_filters() {
         (&["kraken", "--subagents"], 1),
         (&["-s", "agent-e0"], 1),
         (&["--date", "2026-02"], 1),
-        (&["--since", "2026-01-03"], 1),
-        (&["--until", "2026-01-02"], 5),
+        (&["-d", "2026-01-03.."], 1),
+        (&["--date", "..2026-01-02"], 5),
+        (&["-s", ROOT], 9),
+        (&["kraken", "-s", "11111"], 1),
         (&["--exclude-entrypoints", "sdk-cli"], 5),
         (&["kittens", "OR", "deployed"], 3),
     ] {
@@ -260,7 +262,7 @@ fn search_filters() {
     assert_eq!(w.json(&["search", "-n", "1"])["more"], true);
     for (args, want) in [
         (&["search", "-k", "usr"][..], "unknown kind"),
-        (&["search", "--since", "yestreday"], "invalid date"),
+        (&["search", "--date", "yestreday"], "invalid date"),
         (
             &["search", "--exclude-entrypoints", "sdk"],
             "unknown entrypoint",
@@ -287,6 +289,7 @@ fn session_filters() {
     );
     assert_eq!(w.session_ids(&["--date", "2026-01-02"]), [ROOT]);
     assert_eq!(w.session_ids(&["--subagents"]).len(), 5);
+    assert_eq!(w.session_ids(&["-s", ROOT]).len(), 4);
 }
 
 #[test]

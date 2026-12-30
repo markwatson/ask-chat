@@ -28,17 +28,12 @@ pub struct Filters {
     /// Sessions whose working directory contains this
     #[arg(short = 'p', long)]
     pub project: Option<String>,
-    /// One session, by id or prefix (may be a subagent)
+    /// One session and its subagents, by id or prefix
     #[arg(short = 's', long)]
     pub session: Option<String>,
-    /// From the start of: today, yesterday, 12h, 3d, 2w, 6m (months), 2026, 2026-01, 2026-01-31, RFC 3339
-    #[arg(long, value_name = "WHEN")]
-    pub since: Option<String>,
-    /// Up to and including a period, same forms. Relative forms (3d) end now, so give a date here
-    #[arg(long, value_name = "WHEN")]
-    pub until: Option<String>,
-    /// Within a period, same forms
-    #[arg(long, value_name = "WHEN")]
+    /// When: a length (3d is the last 3 days; also 12h, 2w, 6m for months), a period (today,
+    /// yesterday, 2026, 2026-01, 2026-01-31) or a range (2026-01-05..2026-01-10, 2026-01.., ..yesterday)
+    #[arg(short = 'd', long, value_name = "WHEN")]
     pub date: Option<String>,
     /// Include subagent transcripts
     #[arg(long)]
@@ -225,29 +220,8 @@ fn parse_kinds(items: &[String]) -> Result<Vec<Value>> {
         .collect()
 }
 
-/// `since`, `until` and `date` as an optional start and exclusive end.
-fn time_bounds(f: &Filters, now: &ZonedDateTime) -> Result<(Option<i64>, Option<i64>)> {
-    if let Some(d) = given(&f.date) {
-        if given(&f.since).is_some() || given(&f.until).is_some() {
-            bail!("date can't be combined with since or until");
-        }
-        let (a, b) = when::range(d, now)?;
-        return Ok((Some(a), Some(b)));
-    }
-    let since = given(&f.since)
-        .map(|s| when::range(s, now))
-        .transpose()?
-        .map(|r| r.0);
-    let until = given(&f.until)
-        .map(|s| when::range(s, now))
-        .transpose()?
-        .map(|r| r.1);
-    if let (Some(a), Some(b)) = (since, until)
-        && a >= b
-    {
-        bail!("since is after until, so nothing can match");
-    }
-    Ok((since, until))
+fn time_bounds(f: &Filters, now: &ZonedDateTime) -> Result<when::Bounds> {
+    given(&f.date).map_or(Ok((None, None)), |d| when::range(d, now))
 }
 
 fn add_kind(w: &mut Where, kinds: &[String]) -> Result<()> {
@@ -287,7 +261,7 @@ fn session_filters(conn: &Connection, f: &Filters) -> Result<Where> {
     }
     if let Some(id) = given(&f.session) {
         w.add(
-            "(s.id = ? OR s.id LIKE ? || '%')",
+            "(s.id LIKE ? || '%' OR s.parent_id LIKE ? || '%')",
             [id.to_string().into(), id.to_string().into()],
         );
     } else if !f.subagents {

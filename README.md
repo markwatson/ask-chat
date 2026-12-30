@@ -3,18 +3,38 @@
 `ask-chat` searches your local Claude Code transcripts, from the command line or as an MCP server
 that Claude can use itself.
 
-It copies the prompts, replies and tool calls in `~/.claude/projects` into its own SQLite index and
-picks up whatever is new before each query. It only ever reads the transcripts, and refuses to put
-its index anywhere under `~/.claude`. The index keeps sessions after Claude Code deletes their files.
+## Why
+
+Claude Code saves every session as JSONL under `~/.claude/projects`: what you asked, what it said,
+each tool it ran, and what its subagents did. That is a useful record, but a hard one to read or
+search, and Claude Code deletes old files. This is a small local tool for questions like:
+
+- Which session was it where we fixed the deploy script?
+- What has touched this file, and why?
+- What did that subagent actually do?
+- Which tools do my agents use most?
+
+It copies prompts, replies and tool calls into its own SQLite index and picks up whatever is new
+before each query, so there is nothing to keep running. The index keeps sessions after Claude Code
+deletes their files.
+
+**Privacy:** everything stays on your machine. Transcripts are only ever read, and the index, which
+holds copies of their text, is readable only by you and can't be put under `~/.claude`. If you use
+the MCP server, what its tools return goes to Claude like any other tool output.
 
 ## Install
 
+You need [Rust](https://rustup.rs) (CI uses 1.98), a C compiler for the bundled SQLite, and `make`.
+
 ```sh
-make install
-make mcp      # optional: let Claude search too
+git clone https://github.com/markwatson/chat.git
+cd chat
+make install   # builds ask-chat and puts it in ~/.cargo/bin
 ```
 
-## Use
+The binary isn't called `chat` because macOS already has a `/usr/sbin/chat`.
+
+## Use from the command line
 
 ```sh
 ask-chat search deploy script             # all words, most relevant first
@@ -48,7 +68,40 @@ ask-chat sql --schema
 | `--db` | `ASK_CHAT_DB` | `~/.local/share/ask-chat/index.db` |
 | `--root` | `ASK_CHAT_ROOT` | `~/.claude/projects` |
 
-## Code
+## Use from Claude (MCP)
+
+```sh
+make mcp       # registers the installed binary with Claude Code, for all projects
+```
+
+Start a new session and check that `/mcp` lists `ask-chat`. Then ask things like "what did we decide
+about the deploy script last week?" For another MCP client, the command is `ask-chat serve`, over stdio.
+
+| Tool | |
+| --- | --- |
+| `search` | Find prompts, replies and tool calls by text, regex or filters |
+| `sessions` | List sessions with title, project, branch and message counts |
+| `show` | Read a transcript, or the entries around one search result |
+| `query` | Run read-only SQL over the index |
+
+To remove it: `claude mcp remove --scope user ask-chat`.
+
+## Build and contribute
+
+```sh
+make build     # target/release/ask-chat
+make check     # formatting, clippy and tests: run this before sending a change
+make           # list the other targets
+```
+
+Issues and pull requests are welcome. CI runs `make lint` and `make test` on every pull request. The
+tests use synthetic transcripts in a temp directory, so they never touch your own. Please add one
+for any change in behavior, and don't paste real transcripts into issues or fixtures.
+
+Two rules to keep: never write to Claude Code's files, and never drop indexed history except on
+`index --rebuild`.
+
+### Code layout
 
 | File | |
 | --- | --- |
@@ -59,5 +112,6 @@ ask-chat sql --schema
 | `render.rs` | Text output, with terminal control characters escaped |
 | `service.rs`, `main.rs`, `mcp.rs` | Shared layer, CLI, MCP server |
 
-`make check` lints and runs the tests, which use synthetic transcripts in a temp directory. `make` lists
-the other targets.
+## License
+
+[MIT](LICENSE)
